@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "product_offers", uniqueConstraints = @UniqueConstraint(name = "uk_offer_seller_catalog_condition", columnNames = {"seller_id", "catalog_product_id", "product_condition"}), indexes = {@Index(name = "idx_offer_catalog_public", columnList = "catalog_product_id,moderation_status,active,price"), @Index(name = "idx_offer_seller_created", columnList = "seller_id,created_at")})
+@Table(name = "product_offers", indexes = {@Index(name = "idx_offer_catalog_public", columnList = "catalog_product_id,moderation_status,active,price"), @Index(name = "idx_offer_seller_created", columnList = "seller_id,created_at")})
 @Getter
 @Setter
 @Builder
@@ -20,9 +20,19 @@ public class ProductOffer {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "seller_id", nullable = false)
     private Seller seller;
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "catalog_product_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "catalog_product_id")
     private CatalogProduct catalogProduct;
+    @Column(nullable = false, length = 200)
+    private String name;
+    @Column(length = 4000)
+    private String description;
+    @Column(nullable = false, length = 100)
+    private String category;
+    @Column(nullable = false, length = 100)
+    private String brand;
+    @Column(name = "oem_number", length = 100)
+    private String oemNumber;
     @Column(name = "legacy_product_id", unique = true)
     private Long legacyProductId;
     @Column(name = "offer_description", length = 4000)
@@ -57,6 +67,10 @@ public class ProductOffer {
     @OrderBy("displayOrder ASC")
     @Builder.Default
     private java.util.List<OfferPhoto> photos = new java.util.ArrayList<>();
+    @OneToMany(mappedBy = "offer", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id ASC")
+    @Builder.Default
+    private java.util.List<ProductVehicleCompatibility> vehicleCompatibilities = new java.util.ArrayList<>();
 
     @PrePersist
     void create() {

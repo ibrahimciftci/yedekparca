@@ -42,6 +42,25 @@ public class MarketplaceController {
                 vehicleTypeId, vehicleBrandId, vehicleModelId, page, size));
     }
 
+    @GetMapping("/api/offers")
+    public ApiResponse<Page<OfferView>> publicOffers(@RequestParam(required = false) String search,
+            @RequestParam(required = false) String category, @RequestParam(required = false) String brand,
+            @RequestParam(required = false) String oemNumber,
+            @RequestParam(required = false) @jakarta.validation.constraints.DecimalMin("0.00") java.math.BigDecimal minPrice,
+            @RequestParam(required = false) @jakarta.validation.constraints.DecimalMin("0.00") java.math.BigDecimal maxPrice,
+            @RequestParam(required = false) ProductCondition condition,
+            @RequestParam(required = false) Long vehicleTypeId, @RequestParam(required = false) Long vehicleBrandId,
+            @RequestParam(required = false) Long vehicleModelId, @RequestParam(required = false) @Min(1886) Integer modelYear,
+            @RequestParam(required = false) String engineInfo,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "12") @Min(1) @Max(100) int size) {
+        return ApiResponse.success("Public seller offers.", service.publicOffers(search, category, brand, oemNumber, minPrice, maxPrice, condition, vehicleTypeId, vehicleBrandId, vehicleModelId, modelYear, engineInfo, page, size));
+    }
+    @GetMapping("/api/offers/{id}")
+    public ApiResponse<OfferView> publicOffer(@PathVariable Long id) {
+        return ApiResponse.success("Satıcı ilanı.", service.publicOffer(id));
+    }
+
     @GetMapping("/api/catalog/products/{id}")
     public ApiResponse<CatalogView> detail(@PathVariable Long id) {
         return ApiResponse.success("Ürün ve firma teklifleri.", service.catalogDetail(id));

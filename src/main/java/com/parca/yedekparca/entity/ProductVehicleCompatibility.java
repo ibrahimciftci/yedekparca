@@ -25,7 +25,9 @@ public class ProductVehicleCompatibility {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "catalog_product_id")
-    private CatalogProduct catalogProduct;
+    private CatalogProduct catalogProduct;@ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "offer_id")
+    private ProductOffer offer;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "vehicle_model_id")

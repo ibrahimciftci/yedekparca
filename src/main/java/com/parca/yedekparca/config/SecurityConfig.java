@@ -60,6 +60,7 @@ public class SecurityConfig {
                         // Keep the directory route public without exposing /api/sellers/me.
                         .requestMatchers(org.springframework.http.HttpMethod.GET,
                                 "/api/catalog/products", "/api/catalog/products/**", "/api/marketplace/catalog",
+                                "/api/offers", "/api/offers/**",
                                 "/api/catalog/categories", "/api/catalog/brands",
                                 "/api/sellers", "/api/sellers/*/profile", "/api/sellers/*/offers").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/vehicles/**").permitAll()

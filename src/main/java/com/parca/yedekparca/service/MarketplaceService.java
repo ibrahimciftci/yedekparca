@@ -146,8 +146,7 @@ public class MarketplaceService {
         String n = blank(name), c = blank(city), d = blank(district);
         return sellers.findPublicSellers(n, c, d, cityId, districtId, PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.ASC, "storeName")))
                 .map(s -> new PublicSellerView(s.getId(), s.getStoreName(), s.getCity(), s.getDistrict(), s.getCityId(), s.getDistrictId(), s.getDescription(), s.getLogoUrl(),
-                        offers.countBySellerIdAndModerationStatusAndActiveTrueAndCatalogProductModerationStatusAndCatalogProductActiveTrue(
-                                s.getId(), ProductModerationStatus.APPROVED, CatalogModerationStatus.APPROVED, true)));
+                        offers.count(MarketplaceSpecifications.offers(null, null, s.getId(), ProductModerationStatus.APPROVED, true, true))));
     }
 
     @Transactional(readOnly = true)
@@ -176,7 +175,7 @@ public class MarketplaceService {
     @Transactional
     public OfferView createOffer(String email, OfferWriteRequest r) {
         Seller s = approvedSeller(email);
-        CatalogProduct c;
+        CatalogProduct c = null;
         if (r.catalogProductId() != null) {
             c = catalogs.findById(r.catalogProductId()).orElseThrow(() -> new IllegalArgumentException("Katalog ürünü bulunamadı."));
             if (c.getModerationStatus() != CatalogModerationStatus.APPROVED || !c.getActive())
@@ -184,16 +183,15 @@ public class MarketplaceService {
             if (r.vehicleCompatibilities() != null && !sameCompatibilities(c, r.vehicleCompatibilities())) {
                 c = cloneCatalog(c, r.vehicleCompatibilities());
             }
-        } else {
-            c = catalogs.save(CatalogProduct.builder().name(r.name().trim()).description(blank(r.description())).category(r.category().trim()).brand(r.brand().trim()).oemNumber(blank(r.oemNumber())).moderationStatus(CatalogModerationStatus.PENDING).active(true).build());
-            replaceCompatibility(c, r.vehicleCompatibilities());
         }
         if (r.price().signum() <= 0) throw new IllegalArgumentException("Fiyat sıfırdan büyük olmalıdır.");
-        if (offers.existsBySellerIdAndCatalogProductIdAndCondition(s.getId(), c.getId(), r.condition())) {
+        if (c != null && offers.existsBySellerIdAndCatalogProductIdAndCondition(s.getId(), c.getId(), r.condition())) {
             throw new IllegalArgumentException("Firm already has an offer for this product condition.");
         }
-        ProductOffer o = ProductOffer.builder().seller(s).catalogProduct(c).price(r.price()).stockQuantity(r.stockQuantity()).condition(r.condition()).offerDescription(blank(r.offerDescription() == null ? r.description() : r.offerDescription())).moderationStatus(ProductModerationStatus.PENDING).active(true).build();
-        return view(offers.save(o));
+        ProductOffer o = ProductOffer.builder().seller(s).catalogProduct(c).name(r.name().trim()).description(blank(r.description())).category(r.category().trim()).brand(r.brand().trim()).oemNumber(blank(r.oemNumber())).price(r.price()).stockQuantity(r.stockQuantity()).condition(r.condition()).offerDescription(blank(r.offerDescription() == null ? r.description() : r.offerDescription())).moderationStatus(ProductModerationStatus.PENDING).active(true).build();
+        ProductOffer saved = offers.save(o);
+        if (r.vehicleCompatibilities() != null) replaceOfferCompatibility(saved, r.vehicleCompatibilities());
+        return view(saved);
     }
 
     @Transactional(readOnly = true)
@@ -214,40 +212,21 @@ public class MarketplaceService {
         ProductOffer o = offers.findByIdAndSellerId(id, s.getId()).orElseThrow(() -> new IllegalArgumentException("İlan bulunamadı."));
         if (r.price().signum() <= 0) throw new IllegalArgumentException("Fiyat sıfırdan büyük olmalıdır.");
         CatalogProduct targetCatalog = o.getCatalogProduct();
-        boolean catalogChanged = false;
+        boolean catalogChanged = !Objects.equals(targetCatalog == null ? null : targetCatalog.getId(), r.catalogProductId());
         if (r.catalogProductId() == null) {
-            boolean detailsChanged = !Objects.equals(targetCatalog.getName(), r.name().trim())
-                    || !Objects.equals(targetCatalog.getCategory(), r.category().trim())
-                    || !Objects.equals(targetCatalog.getBrand(), r.brand().trim())
-                    || !Objects.equals(targetCatalog.getOemNumber(), blank(r.oemNumber()))
-                    || !Objects.equals(targetCatalog.getDescription(), blank(r.description()));
-            boolean compatibilityChanged = r.vehicleCompatibilities() != null && !sameCompatibilities(targetCatalog, r.vehicleCompatibilities());
-            if (detailsChanged || compatibilityChanged) {
-                CatalogProduct proposed = CatalogProduct.builder()
-                        .name(detailsChanged ? r.name().trim() : targetCatalog.getName())
-                        .description(detailsChanged ? blank(r.description()) : targetCatalog.getDescription())
-                        .category(detailsChanged ? r.category().trim() : targetCatalog.getCategory())
-                        .brand(detailsChanged ? r.brand().trim() : targetCatalog.getBrand())
-                        .oemNumber(detailsChanged ? blank(r.oemNumber()) : targetCatalog.getOemNumber())
-                        .moderationStatus(CatalogModerationStatus.PENDING).active(true).build();
-                targetCatalog = catalogs.save(proposed);
-                if (r.vehicleCompatibilities() == null) copyCompatibilities(targetCatalog, o.getCatalogProduct());
-                else replaceCompatibility(targetCatalog, r.vehicleCompatibilities());
-                catalogChanged = true;
-            }
-        } else if (!Objects.equals(r.catalogProductId(), targetCatalog.getId())) {
+            targetCatalog = null;
+        } else if (catalogChanged) {
             CatalogProduct selectedCatalog = catalogs.findById(r.catalogProductId())
                     .filter(c -> c.getModerationStatus() == CatalogModerationStatus.APPROVED && Boolean.TRUE.equals(c.getActive()))
                     .orElseThrow(() -> new IllegalArgumentException("Only approved active catalog products can be selected."));
             if (r.vehicleCompatibilities() != null && !sameCompatibilities(selectedCatalog, r.vehicleCompatibilities()))
                 selectedCatalog = cloneCatalog(selectedCatalog, r.vehicleCompatibilities());
             targetCatalog = selectedCatalog;
-            catalogChanged = true;
-        } else if (r.vehicleCompatibilities() != null && !sameCompatibilities(targetCatalog, r.vehicleCompatibilities())) {
+        } else if (targetCatalog != null && r.vehicleCompatibilities() != null && !sameCompatibilities(targetCatalog, r.vehicleCompatibilities())) {
             targetCatalog = cloneCatalog(targetCatalog, r.vehicleCompatibilities());
             catalogChanged = true;
         }
-        if (catalogChanged && offers.existsBySellerIdAndCatalogProductIdAndCondition(s.getId(), targetCatalog.getId(), r.condition()))
+        if (targetCatalog != null && catalogChanged && offers.existsBySellerIdAndCatalogProductIdAndCondition(s.getId(), targetCatalog.getId(), r.condition()))
             throw new IllegalArgumentException("An offer for this catalog product and condition already exists.");
         if (o.getPrice().compareTo(r.price()) != 0) {
             o.setPrice(r.price());
@@ -257,13 +236,21 @@ public class MarketplaceService {
             o.setStockQuantity(r.stockQuantity());
             o.setStockUpdatedAt(LocalDateTime.now());
         }
-        if (!catalogChanged && o.getCondition() != r.condition()
+        if (targetCatalog != null && !catalogChanged && o.getCondition() != r.condition()
                 && offers.existsBySellerIdAndCatalogProductIdAndCondition(s.getId(), targetCatalog.getId(), r.condition())) {
             throw new IllegalArgumentException("Firm already has an offer for this product condition.");
         }
         String offerDescription = blank(r.offerDescription() == null ? r.description() : r.offerDescription());
-        boolean reviewChanged = catalogChanged || o.getCondition() != r.condition() || !Objects.equals(o.getOfferDescription(), offerDescription);
+        boolean reviewChanged = catalogChanged || o.getCondition() != r.condition() || !Objects.equals(o.getOfferDescription(), offerDescription)
+                || !Objects.equals(o.getName(), r.name().trim()) || !Objects.equals(o.getDescription(), blank(r.description()))
+                || !Objects.equals(o.getCategory(), r.category().trim()) || !Objects.equals(o.getBrand(), r.brand().trim())
+                || !Objects.equals(o.getOemNumber(), blank(r.oemNumber()));
         o.setCatalogProduct(targetCatalog);
+        o.setName(r.name().trim());
+        o.setDescription(blank(r.description()));
+        o.setCategory(r.category().trim());
+        o.setBrand(r.brand().trim());
+        o.setOemNumber(blank(r.oemNumber()));
         o.setCondition(r.condition());
         o.setOfferDescription(offerDescription);
         if (reviewChanged && o.getModerationStatus() != ProductModerationStatus.PENDING) {
@@ -271,12 +258,34 @@ public class MarketplaceService {
             o.setRejectionReason(null);
             o.setReviewedAt(null);
         }
+        if (r.vehicleCompatibilities() != null && (targetCatalog == null || targetCatalog == o.getCatalogProduct())) replaceOfferCompatibility(o, r.vehicleCompatibilities());
         return view(o);
     }
 
     @Transactional(readOnly = true)
     public Page<OfferView> publicOffers(String search, ProductCondition condition, int page, int size) {
-        return offers.findAll(MarketplaceSpecifications.offers(search, condition, null, null, null, true), PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.ASC, "price"))).map(this::view);
+        return publicOffers(search, null, null, null, null, null, condition, null, null, null, null, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<OfferView> publicOffers(String search, String category, String brand, String oem,
+            java.math.BigDecimal min, java.math.BigDecimal max, ProductCondition condition,
+            Long vehicleTypeId, Long vehicleBrandId, Long vehicleModelId, Integer modelYear, String engineInfo,
+            int page, int size) {
+        if (min != null && min.signum() < 0 || max != null && max.signum() < 0 || min != null && max != null && min.compareTo(max) > 0)
+            throw new IllegalArgumentException("Fiyat filtresi geçersiz.");
+        var spec = MarketplaceSpecifications.publicListings(search, category, brand, oem, min, max, condition,
+                vehicleTypeId, vehicleBrandId, vehicleModelId, modelYear, engineInfo);
+        return offers.findAll(spec, PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.ASC, "price"))).map(this::view);
+    }
+    @Transactional(readOnly = true)
+    public OfferView publicOffer(Long id) {
+        ProductOffer offer = offers.findById(id)
+                .filter(o -> o.getModerationStatus() == ProductModerationStatus.APPROVED && Boolean.TRUE.equals(o.getActive())
+                        && o.getSeller().getStatus() == SellerStatus.APPROVED && Boolean.TRUE.equals(o.getSeller().getProfileActive())
+                        && Boolean.TRUE.equals(o.getSeller().getUser().getActive()))
+                .orElseThrow(() -> new IllegalArgumentException("İlan bulunamadı."));
+        return view(offer);
     }
 
     @Transactional(readOnly = true)
@@ -541,6 +550,22 @@ public class MarketplaceService {
         }
     }
 
+    private void replaceOfferCompatibility(ProductOffer offer, List<ProductVehicleCompatibilityRequest> requests) {
+        offer.getVehicleCompatibilities().clear();
+        Set<Long> selectedModels = new HashSet<>();
+        for (ProductVehicleCompatibilityRequest request : requests) {
+            if (request.getYearFrom() == null || request.getYearTo() == null || request.getYearFrom() > request.getYearTo())
+                throw new IllegalArgumentException("Araç yılı geçersiz.");
+            VehicleModel model = resolveVehicleModel(request);
+            String vehicleBrand = model == null ? cleanRequired(request.getVehicleBrand(), "Araç markası zorunludur.") : model.getBrand().getName();
+            String vehicleModel = model == null ? cleanRequired(request.getVehicleModel(), "Araç modeli zorunludur.") : model.getName();
+            if (model != null && !selectedModels.add(model.getId())) throw new IllegalArgumentException("Tekrarlı araç uyumluluğu.");
+            offer.getVehicleCompatibilities().add(ProductVehicleCompatibility.builder().offer(offer).model(model)
+                    .vehicleBrand(vehicleBrand).vehicleModel(vehicleModel).yearFrom(request.getYearFrom())
+                    .yearTo(request.getYearTo()).engineInfo(blank(request.getEngineInfo())).build());
+        }
+    }
+
     private VehicleModel resolveVehicleModel(ProductVehicleCompatibilityRequest request) {
         if (request.getVehicleModelId() == null) return null;
         VehicleModel model = vehicleModels.findById(request.getVehicleModelId()).filter(VehicleModel::getActive)
@@ -586,7 +611,8 @@ public class MarketplaceService {
     private OfferView view(ProductOffer o) {
         CatalogProduct c = o.getCatalogProduct();
         Seller s = o.getSeller();
-        return new OfferView(o.getId(), c.getId(), c.getName(), c.getDescription(), o.getOfferDescription(), c.getCategory(), c.getBrand(), c.getOemNumber(), o.getPrice(), o.getStockQuantity(), o.getCondition(), o.getModerationStatus(), o.getRejectionReason(), o.getActive(), o.getPriceUpdatedAt(), o.getStockUpdatedAt(), o.getLegacyProductId() == null ? null : legacyImage(o.getLegacyProductId()), o.getPhotos().stream().map(x -> new OfferPhotoView(x.getId(), x.getObjectKey().startsWith("demo-local/") ? x.getPublicUrl() : storage.publicUrl(x.getObjectKey(), x.getPublicUrl()), x.getDisplayOrder(), x.getPrimaryPhoto())).toList(), c.getVehicleCompatibilities().stream().map(this::compatibilityResponse).toList(), s.getId(), s.getStoreName(), s.getPhone(), s.getWhatsappPhone(), s.getCity(), s.getDistrict(), s.getLogoUrl(), s.getLatitude(), s.getLongitude(), s.getStreetAddress(), o.getCreatedAt());
+        List<ProductVehicleCompatibility> compatibility = o.getVehicleCompatibilities().isEmpty() && c != null ? c.getVehicleCompatibilities() : o.getVehicleCompatibilities();
+        return new OfferView(o.getId(), c == null ? null : c.getId(), o.getName(), o.getDescription(), o.getOfferDescription(), o.getCategory(), o.getBrand(), o.getOemNumber(), o.getPrice(), o.getStockQuantity(), o.getCondition(), o.getModerationStatus(), o.getRejectionReason(), o.getActive(), o.getPriceUpdatedAt(), o.getStockUpdatedAt(), o.getLegacyProductId() == null ? null : legacyImage(o.getLegacyProductId()), o.getPhotos().stream().map(x -> new OfferPhotoView(x.getId(), x.getObjectKey().startsWith("demo-local/") ? x.getPublicUrl() : storage.publicUrl(x.getObjectKey(), x.getPublicUrl()), x.getDisplayOrder(), x.getPrimaryPhoto())).toList(), compatibility.stream().map(this::compatibilityResponse).toList(), s.getId(), s.getStoreName(), s.getPhone(), s.getWhatsappPhone(), s.getCity(), s.getDistrict(), s.getLogoUrl(), s.getLatitude(), s.getLongitude(), s.getStreetAddress(), o.getCreatedAt());
     }
 
     private String legacyImage(Long id) {
